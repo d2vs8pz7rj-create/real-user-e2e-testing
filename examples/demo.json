@@ -37,7 +37,8 @@
             {
               "actor": "employee",
               "op": "open",
-              "path": "/"
+              "path": "/",
+              "label": "打开首页"
             },
             {
               "actor": "employee",
@@ -45,14 +46,16 @@
               "target": {
                 "role": "link",
                 "name": "我的申请"
-              }
+              },
+              "label": "进入我的申请"
             },
             {
               "actor": "employee",
               "op": "expect",
               "target": "h1",
               "value": "我的申请",
-              "photo": true
+              "photo": true,
+              "label": "核对入口标题"
             }
           ]
         }
@@ -69,41 +72,48 @@
             {
               "actor": "employee",
               "op": "open",
-              "path": "/requests"
+              "path": "/requests",
+              "label": "进入申请列表"
             },
             {
               "actor": "employee",
               "op": "fill",
               "target": "#subject",
-              "value": "{{run}}"
+              "value": "{{run}}",
+              "label": "填写本轮标记"
             },
             {
               "actor": "employee",
               "op": "click",
-              "target": "#submit"
+              "target": "#submit",
+              "label": "提交申请"
             },
             {
               "actor": "employee",
-              "op": "reload"
+              "op": "reload",
+              "label": "刷新列表"
             },
             {
               "actor": "employee",
               "op": "expect",
               "target": "#title",
-              "value": "{{run}}"
+              "value": "{{run}}",
+              "label": "核对申请标记"
             },
             {
               "actor": "employee",
               "op": "capture",
               "target": "#ref",
-              "key": "ticket"
+              "key": "ticket",
+              "label": "记录申请单号"
             },
             {
               "actor": "employee",
               "op": "expect",
               "target": "#record",
               "value": "{{ticket}} {{run}} 待审批",
-              "photo": true
+              "photo": true,
+              "label": "核对原单为待审批"
             }
           ]
         },
@@ -118,7 +128,8 @@
             {
               "actor": "approver",
               "op": "open",
-              "path": "/"
+              "path": "/",
+              "label": "打开首页"
             },
             {
               "actor": "approver",
@@ -126,41 +137,48 @@
               "target": {
                 "role": "link",
                 "name": "我的待办"
-              }
+              },
+              "label": "进入我的待办"
             },
             {
               "actor": "approver",
               "op": "expect",
               "target": "#record",
               "value": "{{ticket}} {{run}} 待审批",
-              "photo": true
+              "photo": true,
+              "label": "按单号和标记核对待办"
             },
             {
               "actor": "approver",
               "op": "click",
-              "target": "#approve"
+              "target": "#approve",
+              "label": "同意申请"
             },
             {
               "actor": "approver",
               "op": "expect",
               "target": "#record",
-              "value": "{{ticket}} {{run}} 已通过"
+              "value": "{{ticket}} {{run}} 已通过",
+              "label": "核对审批结果"
             },
             {
               "actor": "employee",
               "op": "open",
-              "path": "/requests"
+              "path": "/requests",
+              "label": "回到申请列表"
             },
             {
               "actor": "employee",
-              "op": "reload"
+              "op": "reload",
+              "label": "刷新列表"
             },
             {
               "actor": "employee",
               "op": "expect",
               "target": "#record",
               "value": "{{ticket}} {{run}} 已通过",
-              "photo": true
+              "photo": true,
+              "label": "核对原单为已通过"
             }
           ]
         },
@@ -175,29 +193,34 @@
             {
               "actor": "employee",
               "op": "open",
-              "path": "/requests"
+              "path": "/requests",
+              "label": "打开申请列表"
             },
             {
               "actor": "employee",
               "op": "expect",
               "target": "#record",
-              "value": "{{ticket}} {{run}} 已通过"
+              "value": "{{ticket}} {{run}} 已通过",
+              "label": "核对待清理单号和状态"
             },
             {
               "actor": "employee",
               "op": "click",
-              "target": "#clear"
+              "target": "#clear",
+              "label": "清理本轮申请"
             },
             {
               "actor": "employee",
-              "op": "reload"
+              "op": "reload",
+              "label": "刷新列表"
             },
             {
               "actor": "employee",
               "op": "expect",
               "target": "#empty",
               "value": "暂无申请",
-              "photo": true
+              "photo": true,
+              "label": "核对申请列表为空"
             }
           ]
         }

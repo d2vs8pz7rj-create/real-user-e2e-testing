@@ -71,9 +71,13 @@ def plan(config, fingerprint):
     cases = {}
     for module in config["modules"]:
         for case in module["cases"]:
-            cases[case["id"]] = dict(module=module["name"], title=case["title"],
-                                     level=case["level"], status="NOT_TESTED", events=[])
-    return dict(run="QA-" + uuid4().hex[:12], config=fingerprint, cases=cases, refs={})
+            definition = json.dumps([module["name"], case], sort_keys=True, ensure_ascii=False)
+            cases[case["id"]] = dict(
+                module=module["name"], title=case["title"], level=case["level"],
+                definition=digest(definition.encode()), status="NOT_TESTED", events=[]
+            )
+    return dict(run="QA-" + uuid4().hex[:12], config=fingerprint,
+                environment=config["environment"], cases=cases, refs={})
 
 
 def substitute(value, state):

@@ -74,6 +74,8 @@ class Demo(BaseHTTPRequestHandler):
                 label = "清理" if staff else "同意"
                 body += (f'<form method="post" action="/{action}"><input type="hidden" '
                          f'name="ref" value="{ref}"><button id="{action}">{label}</button></form>')
+        if staff and getattr(self.server, "stale_employee_view", False):
+            body = body.replace("已通过", "待审批")
         self.show(body)
 
     def do_POST(self):

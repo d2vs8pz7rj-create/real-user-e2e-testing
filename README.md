@@ -16,6 +16,22 @@ python examples/demo.py --out .runs/first --headed
 
 查看 `.runs/first/report.html`。同目录下的 `state.json` 是续测记录，选定的页面组件会保存为 PNG。附件路径为相对路径，移动报告时保留同目录图片。
 
+## 三种图文报告
+
+多模块计划默认生成带目录的系统报告。单模块计划生成深度报告。专项复测可以对照两轮结果。三种报告均保留优先问题、操作步骤、可展开截图、单据收尾和未覆盖范围。
+
+运行以下本地示例可直接查看三种版式。首次运行故意模拟申请人刷新后仍看到旧状态，预期 REQ-02 失败，清理未执行。第二轮恢复正常，重新通过浏览器走完流程。
+
+```sh
+python examples/reports.py --out .runs/reports
+```
+
+- 单模块问题与证据在 `.runs/reports/before/module-report.html`
+- 全系统分模块结果在 `.runs/reports/after/system-report.html`
+- 专项复测对照在 `.runs/reports/after/retest-report.html`
+
+可用 [报告命令和复核说明](references/reports.md) 离线生成报告。原始执行记录保持不变，实际原因、修复建议和单据收尾由复核人根据证据补充。
+
 ## 用在自己的系统
 
 1. 将仓库作为名为 `real-user-e2e-testing` 的完整技能目录放在 Codex 的 skills 目录下，保留 [SKILL.md](SKILL.md) 和配套脚本。也可以只用命令行执行器。

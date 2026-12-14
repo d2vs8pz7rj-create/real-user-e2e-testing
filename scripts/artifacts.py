@@ -1,6 +1,7 @@
 """Write local evidence outside version control and render a static HTML report."""
 import hashlib
-import html
+import argparse
+import re
 import json
 import os
 from pathlib import Path
@@ -67,42 +68,51 @@ def checkpoint(folder, state):
     ).encode())
 
 
-def report(folder, state):
-    esc = html.escape
-    rows = []
-    counts = {}
-    for name, rec in state["cases"].items():
-        status = rec["status"]
-        counts[status] = counts.get(status, 0) + 1
-        events = []
-        for ev in rec["events"]:
-            label = esc(f'{ev["time"]} · {ev["actor"]} · {ev["action"]} · {ev["result"]}')
-            if ev.get("label"):
-                label += " · " + esc(ev["label"])
-            if ev.get("reference"):
-                label += " · " + esc(ev["reference"])
-            if ev.get("photo"):
-                label += f' <a href="{esc(ev["photo"])}">证据</a>'
-            events.append("<li>" + label + "</li>")
-        rows.append(
-            "<tr><td>" + esc(rec["module"]) + "</td><td>" + esc(name) + "<br>" +
-            esc(rec["title"]) + "</td><td>" + esc(rec["level"]) +
-            '</td><td class="' + esc(status) + '">' + esc(status) +
-            "</td><td>" + esc(rec.get("note", "")) +
-            f'<details><summary>{len(events)} 步</summary><ol>' +
-            "".join(events) + "</ol></details></td></tr>"
-        )
-    page = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<title>业务流程实测记录</title><style>
-body{max-width:1150px;margin:3% auto;color:#16364c;font:16px/1.7 system-ui;padding:18px}
-table{border-collapse:collapse;width:100%}th,td{padding:12px;border-bottom:1px solid #dee7ec;
-text-align:left;vertical-align:top}summary,a{cursor:pointer;color:#00735a}
-th{background:#eff5f9}.PASS{color:#00735a}.FAIL,.REVIEW,.BLOCKED{color:#ac3524}
-li{font-size:14px;overflow-wrap:anywhere}td:first-child{min-width:6em}
-</style><h1>业务流程实测记录</h1>"""
-    page += "<p>" + esc(state["run"]) + "　" + "　".join(
-        f"{esc(k)} {v}" for k, v in counts.items()
-    ) + "</p><p>smoke 只验证入口。flow 和 cleanup 要求操作后断言。REVIEW 需人工核对中断点。</p>"
-    page += "<table><tr><th>模块</th><th>用例</th><th>层级</th><th>状态</th><th>说明与步骤</th></tr>"
-    page += "".join(rows) + "</table></html>"
-    save(folder / "report.html", page.encode())
+def report(folder, state, *, filename="report.html", verify_photos=False, **options):
+    from render import render
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]+\.html", filename):
+        raise ValueError("Use a simple HTML filename in the run directory")
+
+    def valid_photo(name, event):
+        shot = folder / name
+        if not shot.is_file() or shot.resolve().parent != folder.resolve():
+            return False
+        if not verify_photos:
+            return True  # Runner already checked the new artifact during save.
+        if os.name == "nt" and event.get("git_blob"):
+            return check_photo(shot, event)
+        # Early runs only stored a SHA-256 digest.
+        return digest(shot.read_bytes()) == event.get("sha256")
+
+    page = render(state, valid_photo, **options)
+    save(folder / filename, page.encode())
+    return folder / filename
+
+
+def main():
+    parser = argparse.ArgumentParser(description="从本地执行记录生成报告，不登录或操作测试站点")
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--mode", choices=["auto", "system", "module", "retest"], default="auto")
+    parser.add_argument("--module", help="仅显示指定模块，使用完整模块名")
+    parser.add_argument("--previous", type=Path, help="专项复测的上轮结果目录")
+    parser.add_argument("--notes", type=Path, help="本轮人工补充记录 JSON")
+    parser.add_argument("--output", help="本轮目录内的英文 HTML 文件名")
+    args = parser.parse_args()
+
+    def read(path):
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+
+    try:
+        path = report(args.folder, read(args.folder / "state.json"),
+                      mode=args.mode, module=args.module, verify_photos=True,
+                      filename=args.output or f"{args.mode}-report.html",
+                      previous=read(args.previous / "state.json") if args.previous else None,
+                      notes=read(args.notes) if args.notes else None)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    print(path)
+
+
+if __name__ == "__main__":
+    main()

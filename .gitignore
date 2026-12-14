@@ -13,6 +13,7 @@
 !/scripts/*.py
 !/examples/
 !/examples/demo.py
+!/examples/reports.py
 !/examples/demo.json
 !/tests/
 !/tests/test_*.py
