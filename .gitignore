@@ -1,0 +1,20 @@
+# Only source, example fixtures and skill metadata belong in Git.
+*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/SKILL.md
+!/requirements.txt
+!/agents/
+!/agents/openai.yaml
+!/references/
+!/references/*.md
+!/scripts/
+!/scripts/*.py
+!/examples/
+!/examples/demo.py
+!/examples/demo.json
+!/tests/
+!/tests/test_*.py
+**/*.local.py
+**/local_*.py

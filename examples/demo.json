@@ -1,0 +1,207 @@
+{
+  "environment": "demo",
+  "origin": "http://127.0.0.1:8765",
+  "timeout_ms": 3000,
+  "login": {
+    "path": "/",
+    "user": "#user",
+    "password": "#password",
+    "submit": {
+      "role": "button",
+      "name": "登录"
+    }
+  },
+  "actors": {
+    "employee": {
+      "user_env": "QA_MEMBER",
+      "password_env": "QA_MEMBER_KEY",
+      "identity": "#badge",
+      "badge": "测试申请人"
+    },
+    "approver": {
+      "user_env": "QA_REVIEWER",
+      "password_env": "QA_REVIEWER_KEY",
+      "identity": "#badge",
+      "badge": "测试审批人"
+    }
+  },
+  "modules": [
+    {
+      "name": "00 数据看板",
+      "cases": [
+        {
+          "id": "HOME-01",
+          "title": "申请人从首页打开我的申请",
+          "level": "smoke",
+          "steps": [
+            {
+              "actor": "employee",
+              "op": "open",
+              "path": "/"
+            },
+            {
+              "actor": "employee",
+              "op": "click",
+              "target": {
+                "role": "link",
+                "name": "我的申请"
+              }
+            },
+            {
+              "actor": "employee",
+              "op": "expect",
+              "target": "h1",
+              "value": "我的申请",
+              "photo": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01 申请审批",
+      "cases": [
+        {
+          "id": "REQ-01",
+          "title": "申请人填写测试标记并提交，刷新后仍为待审批",
+          "level": "flow",
+          "steps": [
+            {
+              "actor": "employee",
+              "op": "open",
+              "path": "/requests"
+            },
+            {
+              "actor": "employee",
+              "op": "fill",
+              "target": "#subject",
+              "value": "{{run}}"
+            },
+            {
+              "actor": "employee",
+              "op": "click",
+              "target": "#submit"
+            },
+            {
+              "actor": "employee",
+              "op": "reload"
+            },
+            {
+              "actor": "employee",
+              "op": "expect",
+              "target": "#title",
+              "value": "{{run}}"
+            },
+            {
+              "actor": "employee",
+              "op": "capture",
+              "target": "#ref",
+              "key": "ticket"
+            },
+            {
+              "actor": "employee",
+              "op": "expect",
+              "target": "#record",
+              "value": "{{ticket}} {{run}} 待审批",
+              "photo": true
+            }
+          ]
+        },
+        {
+          "id": "REQ-02",
+          "title": "审批人定位原单并同意，申请人刷新核对结果",
+          "level": "flow",
+          "requires": [
+            "REQ-01"
+          ],
+          "steps": [
+            {
+              "actor": "approver",
+              "op": "open",
+              "path": "/"
+            },
+            {
+              "actor": "approver",
+              "op": "click",
+              "target": {
+                "role": "link",
+                "name": "我的待办"
+              }
+            },
+            {
+              "actor": "approver",
+              "op": "expect",
+              "target": "#record",
+              "value": "{{ticket}} {{run}} 待审批",
+              "photo": true
+            },
+            {
+              "actor": "approver",
+              "op": "click",
+              "target": "#approve"
+            },
+            {
+              "actor": "approver",
+              "op": "expect",
+              "target": "#record",
+              "value": "{{ticket}} {{run}} 已通过"
+            },
+            {
+              "actor": "employee",
+              "op": "open",
+              "path": "/requests"
+            },
+            {
+              "actor": "employee",
+              "op": "reload"
+            },
+            {
+              "actor": "employee",
+              "op": "expect",
+              "target": "#record",
+              "value": "{{ticket}} {{run}} 已通过",
+              "photo": true
+            }
+          ]
+        },
+        {
+          "id": "CLEAN-01",
+          "title": "仅清理匹配本轮单号和标记的示例记录",
+          "level": "cleanup",
+          "requires": [
+            "REQ-02"
+          ],
+          "steps": [
+            {
+              "actor": "employee",
+              "op": "open",
+              "path": "/requests"
+            },
+            {
+              "actor": "employee",
+              "op": "expect",
+              "target": "#record",
+              "value": "{{ticket}} {{run}} 已通过"
+            },
+            {
+              "actor": "employee",
+              "op": "click",
+              "target": "#clear"
+            },
+            {
+              "actor": "employee",
+              "op": "reload"
+            },
+            {
+              "actor": "employee",
+              "op": "expect",
+              "target": "#empty",
+              "value": "暂无申请",
+              "photo": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

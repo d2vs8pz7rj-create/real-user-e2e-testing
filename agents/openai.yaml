@@ -1,0 +1,4 @@
+interface:
+  display_name: "真实用户多角色端到端测试"
+  short_description: "按模块实点业务流程，跨账号核对状态、保存证据并断点续测"
+  default_prompt: "使用 $real-user-e2e-testing 先盘点授权测试环境的菜单，按模块切换角色实测，逐项记录证据、阻塞和清理结果。"
