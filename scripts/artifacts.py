@@ -68,8 +68,44 @@ def checkpoint(folder, state):
     ).encode())
 
 
+def fingerprint(value):
+    return digest(json.dumps(value, sort_keys=True, ensure_ascii=False).encode())
+
+
+def freeze(folder, state, notes=None):
+    """Fix independent observations before accessing a historical run."""
+    from render import validate_notes
+    if notes is not None:
+        validate_notes(state, notes)
+    marker = folder / "frozen.json"
+    if marker.exists():
+        raise ValueError("This run is already frozen")
+    if any(rec["status"] == "RUNNING" for rec in state["cases"].values()):
+        raise ValueError("Resolve interrupted cases before freezing")
+    if not any(rec["events"] for rec in state["cases"].values()):
+        raise ValueError("An empty plan cannot be frozen as a test run")
+    saved = json.loads((folder / "state.json").read_text(encoding="utf-8-sig"))
+    if saved != state:
+        raise ValueError("Current state differs from checkpoint")
+    record = dict(run=state["run"], state=fingerprint(state), notes=fingerprint(notes))
+    save(marker, json.dumps(record, indent=2).encode())
+    return marker
+
+
+def check_frozen(folder, state, notes=None):
+    marker = folder / "frozen.json"
+    if not marker.is_file():
+        raise ValueError("Freeze this run before comparing history with --freeze")
+    record = json.loads(marker.read_text(encoding="utf-8"))
+    if record != dict(run=state["run"], state=fingerprint(state), notes=fingerprint(notes)):
+        raise ValueError("State or notes differ from the frozen record")
+
+
 def report(folder, state, *, filename="report.html", verify_photos=False, **options):
     from render import render
+
+    if options.get("previous") is not None and "units" in state:
+        check_frozen(folder, state, options.get("notes"))
 
     if not re.fullmatch(r"[A-Za-z0-9_-]+\.html", filename):
         raise ValueError("Use a simple HTML filename in the run directory")
@@ -95,6 +131,7 @@ def main():
     parser.add_argument("folder", type=Path)
     parser.add_argument("--mode", choices=["auto", "system", "module", "retest"], default="auto")
     parser.add_argument("--module", help="仅显示指定模块，使用完整模块名")
+    parser.add_argument("--freeze", action="store_true", help="固定本轮结果与复核意见后停止，禁止续跑")
     parser.add_argument("--previous", type=Path, help="专项复测的上轮结果目录")
     parser.add_argument("--notes", type=Path, help="本轮人工补充记录 JSON")
     parser.add_argument("--output", help="本轮目录内的英文 HTML 文件名")
@@ -104,11 +141,22 @@ def main():
         return json.loads(path.read_text(encoding="utf-8-sig"))
 
     try:
-        path = report(args.folder, read(args.folder / "state.json"),
-                      mode=args.mode, module=args.module, verify_photos=True,
+        state = read(args.folder / "state.json")
+        notes = read(args.notes) if args.notes else None
+        if args.freeze:
+            if args.previous or args.module or args.output or args.mode != "auto":
+                parser.error("Freeze the whole run separately before selecting history")
+            print(freeze(args.folder, state, notes))
+            return
+        if args.previous:
+            if args.mode != "retest":
+                parser.error("--previous requires --mode retest")
+            if "units" in state or (args.folder / "frozen.json").exists():
+                check_frozen(args.folder, state, notes)
+        path = report(args.folder, state, mode=args.mode, module=args.module, verify_photos=True,
                       filename=args.output or f"{args.mode}-report.html",
                       previous=read(args.previous / "state.json") if args.previous else None,
-                      notes=read(args.notes) if args.notes else None)
+                      notes=notes)
     except (ValueError, OSError) as error:
         parser.error(str(error))
     print(path)

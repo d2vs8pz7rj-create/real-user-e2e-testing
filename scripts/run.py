@@ -10,6 +10,7 @@ from uuid import uuid4
 from playwright.sync_api import expect, sync_playwright, TimeoutError as BrowserTimeout
 from artifacts import checkpoint, report, digest, check_photo
 from evidence import ACTIONS, capture, pictures, required, missing
+from depth import build_units, select_units, exit_code
 from browser import Sessions, Blocked, base, target
 
 
@@ -31,6 +32,7 @@ def validate(config):
     check(isinstance(policy.get("required_mask", []), list), "Invalid required masks")
     for actor, spec in config["actors"].items():
         check(actor and spec.get("identity") and spec["badge"].strip(), "Missing identity check")
+    build_units(config)
     seen = set()
     keys = set()
     levels = ("flow", "smoke", "cleanup")
@@ -38,7 +40,8 @@ def validate(config):
     check(config["modules"], "Missing modules")
     modules = set()
     for module in config["modules"]:
-        check(module["name"] not in modules and module["cases"], "Invalid module")
+        check(module["name"].strip() and module["name"] not in modules
+              and (module["cases"] or module.get("units")), "Invalid module")
         modules.add(module["name"])
         for case in module["cases"]:
             cid = case["id"]
@@ -74,16 +77,19 @@ def validate(config):
 
 
 def plan(config, fingerprint):
+    units = build_units(config)
+    owners = {cid: uid for uid, spec in units.items() for cid in spec["cases"]}
     cases = {}
     for module in config["modules"]:
         for case in module["cases"]:
             definition = json.dumps([module["name"], case], sort_keys=True, ensure_ascii=False)
             cases[case["id"]] = dict(
                 module=module["name"], title=case["title"], level=case["level"],
+                unit=owners[case["id"]], dimensions=case.get("dimensions", []),
                 definition=digest(definition.encode()), status="NOT_TESTED", events=[]
             )
     return dict(run="QA-" + uuid4().hex[:12], config=fingerprint,
-                environment=config["environment"], cases=cases, refs={})
+                environment=config["environment"], units=units, cases=cases, refs={})
 
 
 def substitute(value, state):
@@ -218,11 +224,22 @@ def run_case(sessions, case, state, folder):
 
 
 def restore(folder, fingerprint, config):
+    check(not (folder / "frozen.json").exists(), "Frozen run. Use a new directory")
     state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
     check(state["config"] == fingerprint, "Configuration changed, use a new output directory")
     definitions = {c["id"]: c for m in config["modules"] for c in m["cases"]}
     check(state["cases"].keys() == definitions.keys(), "Incomplete case list")
+    expected_plan = plan(config, fingerprint)
+    legacy = "units" not in state
+    if legacy:
+        state["units"] = expected_plan["units"]
+    check(state["units"] == expected_plan["units"], "Unit inventory changed")
     for cid, rec in state["cases"].items():
+        planned = expected_plan["cases"][cid]
+        if legacy:
+            rec.update(unit=planned["unit"], dimensions=planned["dimensions"])
+        check(all(rec.get(k) == planned[k] for k in ("module", "unit", "level", "dimensions", "definition")),
+              "Case definition changed")
         if rec["status"] == "RUNNING":
             rec.update(status="REVIEW", note="中断，先核对原单。未自动重放")
         if rec["status"] == "PASS":
@@ -248,29 +265,30 @@ def restore(folder, fingerprint, config):
     return state
 
 
-def execute(config, folder, chosen=None, resume=False, headed=False):
+def execute(config, folder, chosen=None, resume=False, headed=False, unit=None, plan_only=False):
     validate(config)
     data = json.dumps(config, sort_keys=True, ensure_ascii=False).encode()
     fingerprint = digest(data)
-    if chosen:
-        check(any(m["name"] == chosen for m in config["modules"]), "Unknown module")
-    if resume:
-        state = restore(folder, fingerprint, config)
-    else:
+    check(not (plan_only and resume), "Planning requires a new directory")
+    state = restore(folder, fingerprint, config) if resume else plan(config, fingerprint)
+    queue = select_units(state, chosen, unit)
+    if not resume:
         folder.mkdir(parents=True, exist_ok=False)
-        state = plan(config, fingerprint)
     checkpoint(folder, state)
     report(folder, state)
+    if plan_only or not any(u['cases'] for u in queue.values()):
+        return state
     records = state["cases"]
+    definitions = {c["id"]: c for m in config["modules"] for c in m["cases"]}
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=not headed)
         sessions = Sessions(browser, config)
         try:
-            for module in config["modules"]:
-                if chosen and module["name"] != chosen:
-                    continue
-                for case in module["cases"]:
-                    rec = records[case["id"]]
+            for uid, spec in queue.items():
+                print("UNIT", uid, flush=True)
+                for cid in spec["cases"]:
+                    case = definitions[cid]
+                    rec = records[cid]
                     if rec["status"] != "NOT_TESTED":
                         continue
                     if any(records[k]["status"] != "PASS" for k in case.get("requires", [])):
@@ -290,15 +308,16 @@ def main():
     parser.add_argument("--origin", required=True, help="Independently verified test origin")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--module")
+    parser.add_argument("--unit", help="One business unit ID, without replaying prerequisites")
+    parser.add_argument("--plan-only", action="store_true", help="Create coverage inventory without login")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--headed", action="store_true")
     args = parser.parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8-sig"))
     check(base(args.origin) == base(config["origin"]), "Target mismatch")
-    state = execute(config, args.out, args.module, args.resume, args.headed)
+    state = execute(config, args.out, args.module, args.resume, args.headed, args.unit, args.plan_only)
     print(args.out / "report.html")
-    return int(any(rec["status"] != "PASS" for rec in state["cases"].values()
-                   if not args.module or args.module == rec["module"]))
+    return 0 if args.plan_only else exit_code(state, args.module, args.unit)
 
 
 if __name__ == "__main__":

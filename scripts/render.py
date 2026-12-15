@@ -3,6 +3,7 @@ from collections import Counter
 from html import escape
 import re
 
+from depth import DIMENSIONS, assess, select_units
 from evidence import TITLES as SHOTS, missing, pictures
 
 
@@ -33,7 +34,7 @@ nav a:hover,button:hover{background:#d7f3eb}small,footer{color:#526675}small{fon
 border-radius:5px;background:#eff3f6;color:#445e72;font-size:14px;margin-right:6px}
 .PASS{background:#e2f5ef;color:#00665f}.FAIL,.alert{background:#fff0e6;color:#973e1f}
 .BLOCKED,.REVIEW,.RUNNING{background:#fff2cf;color:#795710}
-.case{padding:15px 0;border-top:1px solid #dfe7eb;scroll-margin-top:74px}
+.unit{scroll-margin-top:78px}.case{padding:15px 0;border-top:1px solid #dfe7eb;scroll-margin-top:74px}
 .case:last-child{padding-bottom:0}.grid{display:grid;gap:12px;
 grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr))}
 .wide{grid-column:1/-1}
@@ -51,6 +52,9 @@ header,article,section{padding:15px}h1{font-size:22px}h2{font-size:18px}td,th{pa
 @media print{nav,footer{display:none}body{background:white}figure,tr{break-inside:avoid}}
 """
 TOGGLE = """
+document.querySelectorAll('a[href^="#unit-"]').forEach(a => {
+  a.onclick = () => { document.getElementById(a.hash.slice(1)).open = true; };
+});
 const btn = document.querySelector('#all');
 const galleries = [...document.querySelectorAll('details.photos')];
 function sync(){
@@ -94,33 +98,78 @@ def result_link(cid, rec):
     return link("case-" + cid, cid + "　" + rec["title"])
 
 
-def comparison(current, previous, invalid):
+def coverage_panel(units, cases, invalid):
+    rows, breakdown, follow = [], [], []
+    complete = 0
+    for uid, spec in units.items():
+        stats = assess(spec, cases, invalid)
+        n, ok = stats["applicable"], stats["verified"]
+        complete += int(stats["outcome"] == "完成计划")
+        label = f'{uid} · {spec["name"]}'
+        target = f"unit-{len(rows)+1}"
+        rows.append([escape(spec["module"]), link(target, label), str(n), str(ok),
+                     str(n-ok), stats["outcome"]])
+        lines = []
+        for d, (result, reason, ids) in stats["rows"].items():
+            links = "　".join(link("case-" + cid, cid) + tag(cases[cid]["status"]) for cid in ids)
+            lines.append([d + " " + DIMENSIONS[d][0], result, escape(reason), links or "—"])
+        extra = ""
+        if stats["unassigned"]:
+            extra = "<p>未指定维度　" + escape("、".join(stats["unassigned"])) + "</p>"
+        breakdown.append(f'<details id="{target}" class="unit"><summary>{escape(label)}'
+                         f'　已验证 {ok}/{n}　·　{stats["outcome"]}</summary>'
+                         + extra + table(["维度", "结论", "原因", "关联用例"], lines) + "</details>")
+        for cid in spec["cases"]:
+            rec = cases[cid]
+            if rec["status"] != "FAIL":
+                continue
+            hints = [DIMENSIONS[d][1] for d in rec.get("dimensions", [])]
+            if not hints:
+                hints = ["核对前置数据和预期，换一组对照输入复查失败步骤。"]
+            follow.append("<li>" + result_link(cid, rec) + "　" + " ".join(hints) + "</li>")
+    intro = (f"<p>{len(units)} 个业务单元中，{complete} 个完成计划。"
+             "每个单元从 12 个维度开始核对，只有说明原因的不适用项才从分母扣除。"
+             "未验证数包含未设计、未执行、受阻、失败和证据不足。</p>")
+    body = intro + table(["模块", "业务单元", "适用", "已验证", "未验证", "结论"], rows)
+    if follow:
+        body += ("<h3>失败后建议追查</h3><p>以下建议尚未执行。先复核原单，再为对照场景单列用例。</p><ol>"
+                 + "".join(follow) + "</ol>")
+    return section("coverage", "业务单元覆盖情况", body + "".join(breakdown))
+
+
+def comparison(current, previous, invalid, module=None):
     rows = []
     baseline = previous["cases"]
+    counts = Counter()
     for cid, rec in current.items():
         old = baseline.get(cid)
-        if not old:
-            assessment = "缺少同编号基线"
-        elif missing(rec, invalid):
-            assessment = "本轮截图异常，需复核"
+        if rec["status"] not in ("PASS", "FAIL") or missing(rec, invalid):
+            assessment = "尚无复测结论"
+        elif not old:
+            assessment = "新增失败记录，缺少基线" if rec["status"] == "FAIL" else "新增用例"
         elif not rec.get("definition") or rec["definition"] != old.get("definition"):
             assessment = "定义有变化或未记录，需核对"
         elif old["status"] == "FAIL" and rec["status"] == "PASS":
             assessment = "本轮未复现，需核对环境与数据"
         elif old["status"] == rec["status"] == "FAIL":
             assessment = "两轮均失败，核对失败步骤"
-        elif rec["status"] not in ("PASS", "FAIL"):
-            assessment = "尚无复测结论"
+        elif old["status"] == "PASS" and rec["status"] == "FAIL":
+            assessment = "新增失败，核对回归条件"
+        elif old["status"] != "PASS":
+            assessment = "上轮缺少完整结论"
         else:
-            assessment = "对照两轮结果"
+            assessment = "两轮均通过"
+        counts[assessment] += 1
         rows.append([result_link(cid, rec), tag(old["status"]) if old else "—",
                      tag(rec["status"]), assessment])
-    omitted = [escape(cid) for cid, r in baseline.items()
-               if r["status"] == "FAIL" and cid not in current]
+    omitted = [escape(cid) + " " + tag(r["status"]) for cid, r in baseline.items()
+               if cid not in current and (module is None or module == r["module"])]
     return (f'<p>上轮 {escape(previous["run"])}　·　按用例编号对照，'
-            '上轮仅引用执行状态，未复查上轮截图。请核对两轮环境、账号和业务数据。</p>'
+            '上轮仅引用执行状态，未复查上轮截图。请核对两轮环境、账号和业务数据。'
+            '修复结论需人工复核。</p><p>'
+            + "　·　".join(f"{k} {v}" for k, v in counts.items()) + "</p>"
             + table(["用例", "上轮", "本轮", "判断"], rows)
-            + ("<p>本页未包含的上轮失败用例　" + "、".join(omitted) + "</p>" if omitted else ""))
+            + (f"<p>本轮计划遗漏的历史用例（{len(omitted)}）　" + "、".join(omitted) + "</p>" if omitted else ""))
 
 
 def detail(cid, rec, notes, invalid, expanded):
@@ -128,6 +177,9 @@ def detail(cid, rec, notes, invalid, expanded):
     status = rec["status"]
     start = (f'<div class="case" id="case-{cid}"><small>{cid}　·　{LEVEL[rec["level"]]}</small>'
              f'<h3>{tag(status)}{escape(rec["title"])}</h3>')
+    if rec.get("unit"):
+        labels = "、".join(DIMENSIONS[d][0] for d in rec.get("dimensions", []))
+        start += f'<small>业务单元 {escape(rec["unit"])}　{labels}</small>'
     if rec.get("note"):
         start += f'<p>{escape(rec["note"])}</p>'
     if info:
@@ -189,9 +241,10 @@ def render(state, valid_photo, *, mode="auto", module=None, previous=None, notes
     notes = notes or {}
     cases = {cid: rec for cid, rec in state["cases"].items()
              if module is None or rec["module"] == module}
-    if not cases or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,70}", cid) for cid in cases):
+    units = select_units(state, module) if "units" in state else {}
+    if (not cases and not units) or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,70}", cid) for cid in cases):
         raise ValueError("Invalid case id or empty selection")
-    groups = {}
+    groups = {spec["module"]: {} for spec in units.values()}
     for cid, rec in cases.items():
         groups.setdefault(rec["module"], {})[cid] = rec
     if mode == "auto":
@@ -223,6 +276,8 @@ def render(state, valid_photo, *, mode="auto", module=None, previous=None, notes
     env = {"demo": "本地演示", "test": "测试环境", "staging": "预发布环境"}.get(
         state.get("environment"), "环境未记录")
     nav = [link("top", "结论")]
+    if units:
+        nav.append(link("coverage", "覆盖与缺口"))
     if previous:
         nav.append(link("compare", "复测对照"))
     if mode == "system":
@@ -265,8 +320,12 @@ def render(state, valid_photo, *, mode="auto", module=None, previous=None, notes
     summary.append("<p>" + "　·　".join(
         f"{label}通过 {passed[k]}/{totals[k]}" for k, label in LEVEL.items() if totals[k]) + "</p>")
     page.append(section("focus", "优先处理与待核对事项", "".join(summary), bool(findings or invalid)))
+    if units:
+        page.append(coverage_panel(units, cases, invalid))
+    else:
+        page.append(section("coverage", "范围提示", "<p>本轮缺少业务单元清单，无法判断 12 个维度的覆盖情况。</p>"))
     if previous:
-        page.append(section("compare", "两轮结果对照", comparison(cases, previous, invalid)))
+        page.append(section("compare", "两轮结果对照", comparison(cases, previous, invalid, module)))
     if mode == "system":
         rows = []
         for i, (name, group) in enumerate(groups.items(), 1):
@@ -283,7 +342,7 @@ def render(state, valid_photo, *, mode="auto", module=None, previous=None, notes
         content = "".join(detail(cid, group[cid], notes, invalid,
                                  mode == "retest" or (mode == "module" and cid in findings))
                           for cid in items)
-        page.append(section(f"m{i}", name, content))
+        page.append(section(f"m{i}", name, content or "<p>尚未设计用例。</p>"))
 
     refs = []
     for key, value in state["refs"].items():

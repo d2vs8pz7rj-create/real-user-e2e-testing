@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from demo import demo, execute
-from artifacts import report, save
+from artifacts import report, save, freeze
 
 
 def annotate(folder, state, **fields):
@@ -48,6 +48,7 @@ def generate(root):
                       history="本轮关闭申请人视图的演示故障，使用新测试单重复相同步骤。")
     print(report(after, current, notes=second, mode="system", filename="system-report.html",
                  verify_photos=True))
+    freeze(after, current, second)
     print(report(after, current, notes=second, mode="retest", previous=baseline,
                  filename="retest-report.html", verify_photos=True))
 
