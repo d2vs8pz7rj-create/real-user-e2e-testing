@@ -15,6 +15,7 @@
 !/examples/demo.py
 !/examples/reports.py
 !/examples/demo.json
+!/examples/inventory.json
 !/tests/
 !/tests/test_*.py
 **/*.local.py

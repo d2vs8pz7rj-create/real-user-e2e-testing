@@ -117,9 +117,9 @@ border-radius:6px;margin-right:10px}form{margin:22px 0}small{color:#466375}</sty
 
 
 @contextmanager
-def demo():
+def demo(port=0):
     cfg = json.loads((ROOT / "examples/demo.json").read_text(encoding="utf-8"))
-    with HTTPServer(("127.0.0.1", 0), Demo) as server:
+    with HTTPServer(("127.0.0.1", port), Demo) as server:
         server.actions, server.sessions, server.ticket = [], {}, None
         server.keys = {user: secrets.token_urlsafe(24) for user in ("member", "reviewer")}
         cfg["origin"] = "http://127.0.0.1:" + str(server.server_port)

@@ -69,7 +69,10 @@
       "units": [
         {
           "id": "HOME",
-          "name": "我的申请入口"
+          "name": "我的申请入口",
+          "types": [
+            "dashboard"
+          ]
         }
       ]
     },
@@ -110,7 +113,9 @@
               "op": "expect",
               "target": "#title",
               "value": "{{run}}",
-              "label": "核对申请标记"
+              "label": "核对申请标记",
+              "check": "09",
+              "scenario": "PERSIST"
             },
             {
               "actor": "employee",
@@ -125,13 +130,15 @@
               "target": "#record",
               "value": "{{ticket}} {{run}} 待审批",
               "photo": true,
-              "label": "核对原单为待审批"
+              "label": "核对原单为待审批",
+              "check": "01",
+              "scenario": "SUBMITTED"
             }
           ],
           "unit": "SUBMIT",
           "dimensions": [
-            "01",
-            "09"
+            "09",
+            "01"
           ]
         },
         {
@@ -176,7 +183,9 @@
               "op": "expect",
               "target": "#record",
               "value": "{{ticket}} {{run}} 已通过",
-              "label": "核对审批结果"
+              "label": "核对审批结果",
+              "check": "01",
+              "scenario": "ACCEPTED"
             },
             {
               "actor": "employee",
@@ -195,16 +204,31 @@
               "target": "#record",
               "value": "{{ticket}} {{run}} 已通过",
               "photo": true,
-              "label": "核对原单为已通过"
+              "label": "核对原单为已通过",
+              "check": "04",
+              "scenario": "HANDOFF"
             }
           ],
           "unit": "APPROVE",
           "dimensions": [
             "01",
-            "04",
-            "09",
-            "10",
-            "11"
+            "04"
+          ],
+          "probes": [
+            {
+              "actor": "approver",
+              "label": "审批人重新登录核对同一单号",
+              "path": "/requests",
+              "target": "#record",
+              "value": "{{ticket}} {{run}} 已通过"
+            },
+            {
+              "actor": "employee",
+              "label": "申请人重新登录核对同一单号",
+              "path": "/requests",
+              "target": "#record",
+              "value": "{{ticket}} {{run}} 已通过"
+            }
           ]
         },
         {
@@ -245,7 +269,9 @@
               "target": "#empty",
               "value": "暂无申请",
               "photo": true,
-              "label": "核对申请列表为空"
+              "label": "核对申请列表为空",
+              "check": "12",
+              "scenario": "REMOVED"
             }
           ],
           "unit": "APPROVE",
@@ -259,14 +285,14 @@
           "id": "SUBMIT",
           "name": "填写与提交",
           "na": {
-            "05": "演示申请人没有审批角色",
-            "06": "示例没有退回入口",
-            "07": "示例没有撤回或作废入口",
             "12": "统一在审批单元核对清理"
           },
           "gaps": {
             "03": "尚未验证标题长度边界"
-          }
+          },
+          "types": [
+            "form"
+          ]
         },
         {
           "id": "APPROVE",
@@ -279,7 +305,10 @@
           },
           "gaps": {
             "08": "尚未验证两个窗口同时处理同一单"
-          }
+          },
+          "types": [
+            "approval"
+          ]
         }
       ]
     }

@@ -59,11 +59,18 @@ class Reports(unittest.TestCase):
             event.pop("photo")
             kinds = ["page", "region"] if i else ["page"]
             event["photos"] = [dict(kind=kind, photo=f"{i}-{kind}.png") for kind in kinds]
+        self.assertNotIn("本轮未复现", render(state, lambda *_: True, mode="retest", previous=old))
+        state["cases"]["R1"]["events"][-1]["assertion"] = "checked"
+        for run in (state, old):
+            run["cases"]["R1"].update(context="role", behavior="flow")
+        old["cases"]["R1"]["events"] = [
+            dict(actor="申请人", time="now", action="expect", result="FAIL",
+                 photos=[dict(kind="failure",photo="failure.png")])]
         self.assertIn("本轮未复现", render(state, lambda *_: True, mode="retest", previous=old))
         damaged = render(state, lambda name, _: name != "1-page.png", mode="retest", previous=old)
         self.assertNotIn("本轮未复现", damaged)
         self.assertNotIn('src="1-page.png"', damaged)
-        old["cases"]["R1"]["definition"] = "changed"
+        old["cases"]["R1"]["behavior"] = "changed"
         self.assertNotIn("本轮未复现", render(state, lambda *_: True, mode="retest", previous=old))
 
     def test_local_report_in_chromium(self):

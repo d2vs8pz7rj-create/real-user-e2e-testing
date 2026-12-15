@@ -17,6 +17,7 @@ def generate(root):
     root.mkdir(parents=True, exist_ok=False)
     before, after = root / "before", root / "after"
     with demo() as (config, app):
+        port = app.server_port
         app.stale_employee_view = True
         baseline = execute(config, before)
         if ([r["status"] for r in baseline["cases"].values()] !=
@@ -36,7 +37,7 @@ def generate(root):
                      cleanup="前置用例失败，未执行页面清理。临时服务已关闭。", scope=scope)
     print(report(before, baseline, notes=first, mode="module", module="01 申请审批",
                  filename="module-report.html", verify_photos=True))
-    with demo() as (config, app):
+    with demo(port) as (config, app):
         current = execute(config, after)
         if any(r["status"] != "PASS" for r in current["cases"].values()) or app.ticket:
             raise RuntimeError("Unexpected retest. Inspect the original run.")

@@ -3,8 +3,9 @@ from collections import Counter
 from html import escape
 import re
 
+from regression import decision
 from depth import DIMENSIONS, assess, select_units
-from evidence import TITLES as SHOTS, missing, pictures
+from evidence import TITLES as SHOTS, problems, pictures
 
 
 TITLES = {"system": "全系统分模块测试报告", "module": "单模块深度测试报告",
@@ -113,9 +114,9 @@ def coverage_panel(units, cases, invalid):
         for d, (result, reason, ids) in stats["rows"].items():
             links = "　".join(link("case-" + cid, cid) + tag(cases[cid]["status"]) for cid in ids)
             lines.append([d + " " + DIMENSIONS[d][0], result, escape(reason), links or "—"])
-        extra = ""
+        extra = "<p>页面类型　" + escape("、".join(spec.get("types", ["旧版"]))) + "</p>"
         if stats["unassigned"]:
-            extra = "<p>未指定维度　" + escape("、".join(stats["unassigned"])) + "</p>"
+            extra += "<p>未指定维度　" + escape("、".join(stats["unassigned"])) + "</p>"
         breakdown.append(f'<details id="{target}" class="unit"><summary>{escape(label)}'
                          f'　已验证 {ok}/{n}　·　{stats["outcome"]}</summary>'
                          + extra + table(["维度", "结论", "原因", "关联用例"], lines) + "</details>")
@@ -128,7 +129,7 @@ def coverage_panel(units, cases, invalid):
                 hints = ["核对前置数据和预期，换一组对照输入复查失败步骤。"]
             follow.append("<li>" + result_link(cid, rec) + "　" + " ".join(hints) + "</li>")
     intro = (f"<p>{len(units)} 个业务单元中，{complete} 个完成计划。"
-             "每个单元从 12 个维度开始核对，只有说明原因的不适用项才从分母扣除。"
+             "每个单元按页面类型选择核对项，只有说明原因的不适用项才从分母扣除。"
              "未验证数包含未设计、未执行、受阻、失败和证据不足。</p>")
     body = intro + table(["模块", "业务单元", "适用", "已验证", "未验证", "结论"], rows)
     if follow:
@@ -143,22 +144,7 @@ def comparison(current, previous, invalid, module=None):
     counts = Counter()
     for cid, rec in current.items():
         old = baseline.get(cid)
-        if rec["status"] not in ("PASS", "FAIL") or missing(rec, invalid):
-            assessment = "尚无复测结论"
-        elif not old:
-            assessment = "新增失败记录，缺少基线" if rec["status"] == "FAIL" else "新增用例"
-        elif not rec.get("definition") or rec["definition"] != old.get("definition"):
-            assessment = "定义有变化或未记录，需核对"
-        elif old["status"] == "FAIL" and rec["status"] == "PASS":
-            assessment = "本轮未复现，需核对环境与数据"
-        elif old["status"] == rec["status"] == "FAIL":
-            assessment = "两轮均失败，核对失败步骤"
-        elif old["status"] == "PASS" and rec["status"] == "FAIL":
-            assessment = "新增失败，核对回归条件"
-        elif old["status"] != "PASS":
-            assessment = "上轮缺少完整结论"
-        else:
-            assessment = "两轮均通过"
+        assessment = decision(rec, old, invalid)
         counts[assessment] += 1
         rows.append([result_link(cid, rec), tag(old["status"]) if old else "—",
                      tag(rec["status"]), assessment])
@@ -182,6 +168,9 @@ def detail(cid, rec, notes, invalid, expanded):
         start += f'<small>业务单元 {escape(rec["unit"])}　{labels}</small>'
     if rec.get("note"):
         start += f'<p>{escape(rec["note"])}</p>'
+    if rec.get("probe"):
+        outcomes = "　".join(tag(v) for v in rec["probe"].values())
+        start += f'<p><a href="probe-{cid}/report.html">查看独立补查</a>　{outcomes}</p>'
     if info:
         start += "<p><small>人工复核记录</small></p>"
         for key, label in FIELDS.items():
@@ -195,6 +184,12 @@ def detail(cid, rec, notes, invalid, expanded):
         for key in ("label", "reference"):
             if ev.get(key):
                 line += " · " + ev[key]
+        if ev.get("check"):
+            line += " · 验证 " + DIMENSIONS[ev["check"]][0]
+        if ev.get("scenario"):
+            line += " · " + ev["scenario"]
+        if ev.get("review_basis"):
+            line += " · 独立复核依据 " + ev["review_basis"]
         overview.append("<li>" + escape(line) + "</li>")
         for pic in pictures(ev):
             path = pic["photo"]
@@ -208,9 +203,9 @@ def detail(cid, rec, notes, invalid, expanded):
                 photos.append(f'<figure class="{layout}"><a href="{path}" target="_blank" rel="noopener">'
                               f'<figcaption><b>{title}</b>{label} ↗</figcaption>'
                               f'<img loading="lazy" src="{path}" alt="{title} · {label}"></a></figure>')
-    gaps = missing(rec, invalid)
+    gaps = problems(rec, invalid)
     if gaps:
-        start += f'<details class="alert"><summary>截图覆盖需复核（{len(gaps)} 步）</summary>'
+        start += f'<details class="alert"><summary>操作证据需复核（{len(gaps)} 步）</summary>'
         start += "<ul>" + "".join(f"<li>{escape(gap)}</li>" for gap in gaps) + "</ul></details>"
     if overview:
         start += (f'<details{" open" if expanded else ""}><summary>查看 {len(overview)} 步操作记录'
@@ -235,7 +230,7 @@ def validate_notes(state, notes):
         raise ValueError("Unknown reference key")
 
 
-def render(state, valid_photo, *, mode="auto", module=None, previous=None, notes=None):
+def render(state, valid_photo, *, mode="auto", module=None, previous=None, notes=None, inventory=None):
     if notes is not None:
         validate_notes(state, notes)
     notes = notes or {}
@@ -262,9 +257,9 @@ def render(state, valid_photo, *, mode="auto", module=None, previous=None, notes
     invalid = {path for path, ev in photos.items()
                if not re.fullmatch(r"[A-Za-z0-9_-]+\.png", path) or not valid_photo(path, ev)}
     # Preserve raw outcomes in state.json. A detail alone cannot establish acceptance.
-    cases = {cid: (dict(rec, status="REVIEW", note="原执行通过，截图覆盖不足。"
+    cases = {cid: (dict(rec, status="REVIEW", note="原执行通过，断言或截图覆盖不足。"
                         + rec.get("note", ""))
-                   if rec["status"] == "PASS" and missing(rec, invalid) else rec)
+                   if rec["status"] == "PASS" and problems(rec, invalid) else rec)
              for cid, rec in cases.items()}
     for group in groups.values():
         for cid in group:
@@ -277,7 +272,7 @@ def render(state, valid_photo, *, mode="auto", module=None, previous=None, notes
         state.get("environment"), "环境未记录")
     nav = [link("top", "结论")]
     if units:
-        nav.append(link("coverage", "覆盖与缺口"))
+        nav.extend([link("coverage", "覆盖与缺口"), link("review", "补测")])
     if previous:
         nav.append(link("compare", "复测对照"))
     if mode == "system":
@@ -322,8 +317,18 @@ def render(state, valid_photo, *, mode="auto", module=None, previous=None, notes
     page.append(section("focus", "优先处理与待核对事项", "".join(summary), bool(findings or invalid)))
     if units:
         page.append(coverage_panel(units, cases, invalid))
+        from review import audit
+        items = audit(units, cases, invalid, inventory)
+        caption = "独立清单与本轮证据对照" if inventory else "执行记录自查，尚未对照独立清单"
+        if items:
+            rows = [[escape(item[k]) for k in ("unit", "category", "task", "source")] for item in items]
+            page.append(section("review", "独立查漏与补测清单",
+                                f"<p>{caption}。以下项目尚未验证。先确认操作范围，避免重复写入。</p>"
+                                + table(["单元", "类别", "待核对", "来源"], rows)))
+        else:
+            page.append(section("review", "独立查漏与补测清单", "<p>当前记录没有待补项，仍需对照独立的业务清单。</p>"))
     else:
-        page.append(section("coverage", "范围提示", "<p>本轮缺少业务单元清单，无法判断 12 个维度的覆盖情况。</p>"))
+        page.append(section("coverage", "范围提示", "<p>本轮缺少业务单元清单，无法判断业务维度的覆盖情况。</p>"))
     if previous:
         page.append(section("compare", "两轮结果对照", comparison(cases, previous, invalid, module)))
     if mode == "system":

@@ -1,0 +1,43 @@
+{
+  "units": [
+    {
+      "id": "HOME",
+      "name": "我的申请入口",
+      "types": [
+        "dashboard"
+      ]
+    },
+    {
+      "id": "SUBMIT",
+      "name": "申请表单",
+      "scenarios": [
+        {
+          "id": "SUBMITTED",
+          "dimension": "01",
+          "title": "确认提交后原申请为待审批"
+        },
+        {
+          "id": "EMPTY",
+          "dimension": "02",
+          "title": "空标题不应产生新申请"
+        }
+      ]
+    },
+    {
+      "id": "APPROVE",
+      "name": "审批与回查",
+      "scenarios": [
+        {
+          "id": "HANDOFF",
+          "dimension": "04",
+          "title": "审批后申请人按同一标记核对结果"
+        },
+        {
+          "id": "STALE",
+          "dimension": "08",
+          "title": "审批时另一个已打开的窗口应能识别状态变化"
+        }
+      ]
+    }
+  ]
+}

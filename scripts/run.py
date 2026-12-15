@@ -9,7 +9,10 @@ from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright, TimeoutError as BrowserTimeout
 from artifacts import checkpoint, report, digest, check_photo
-from evidence import ACTIONS, capture, pictures, required, missing
+from evidence import ACTIONS, capture, pictures, required, problems
+from discovery import clicked, observe
+from planner import preflight, placeholders
+from regression import signature
 from depth import build_units, select_units, exit_code
 from browser import Sessions, Blocked, base, target
 
@@ -33,6 +36,7 @@ def validate(config):
     for actor, spec in config["actors"].items():
         check(actor and spec.get("identity") and spec["badge"].strip(), "Missing identity check")
     build_units(config)
+    preflight(config)
     seen = set()
     keys = set()
     levels = ("flow", "smoke", "cleanup")
@@ -86,13 +90,17 @@ def plan(config, fingerprint):
             cases[case["id"]] = dict(
                 module=module["name"], title=case["title"], level=case["level"],
                 unit=owners[case["id"]], dimensions=case.get("dimensions", []),
-                definition=digest(definition.encode()), status="NOT_TESTED", events=[]
+                definition=digest(definition.encode()), status="NOT_TESTED", events=[],
+                sequence=[[s["actor"], s["op"], s.get("check"), s.get("scenario")]
+                          for s in case["steps"]], **signature(config, case)
             )
-    return dict(run="QA-" + uuid4().hex[:12], config=fingerprint,
+    return dict(version=3, run="QA-" + uuid4().hex[:12], config=fingerprint,
                 environment=config["environment"], units=units, cases=cases, refs={})
 
 
 def substitute(value, state):
+    if isinstance(value, list):
+        return [substitute(item, state) for item in value]
     if isinstance(value, dict):
         return {k: substitute(v, state) for k, v in value.items()}
     if isinstance(value, str):
@@ -111,6 +119,7 @@ def perform(sessions, page, step, state, event):
     else:
         loc = target(page, step["target"])
         if op == "click":
+            event["control"] = clicked(loc)
             dialogs = []
             def handle(dialog):
                 decision = step.get("dialog") if dialog.message == step.get("message") else None
@@ -160,6 +169,11 @@ def run_case(sessions, case, state, folder):
     rec.pop("note", None)
     for index, raw in enumerate(case["steps"], 1):
         event = dict(time=now(), actor=raw["actor"], action=raw["op"], result="PENDING")
+        for key in ("check", "scenario"):
+            if key in raw:
+                event[key] = raw[key]
+        if raw["op"] == "expect":
+            event["objects"] = sorted(set(placeholders(raw["value"])))
         if raw.get("label"):
             event["label"] = raw["label"]
         rec["events"].append(event)
@@ -181,6 +195,8 @@ def run_case(sessions, case, state, folder):
             if event.get("mismatch"):
                 raise AssertionError
             shot("after" if op in ACTIONS else "page")
+            if op in ("open", "reload", "click", "expect"):
+                event["inventory"] = observe(page)
             if op == "expect":
                 shot("region")
                 if step.get("photo"):
@@ -216,7 +232,7 @@ def run_case(sessions, case, state, folder):
         checkpoint(folder, state)
     else:
         rec["status"] = "PASS"
-        if missing(rec):
+        if problems(rec):
             rec.update(status="REVIEW", note="截图不完整，需复核")
     checkpoint(folder, state)
     report(folder, state)
@@ -230,25 +246,28 @@ def restore(folder, fingerprint, config):
     definitions = {c["id"]: c for m in config["modules"] for c in m["cases"]}
     check(state["cases"].keys() == definitions.keys(), "Incomplete case list")
     expected_plan = plan(config, fingerprint)
-    legacy = "units" not in state
-    if legacy:
-        state["units"] = expected_plan["units"]
+    check(state.get("version") == 3, "Older runs are read-only. Review existing actions before a new run")
+    check(state["environment"] == config["environment"], "Environment changed")
     check(state["units"] == expected_plan["units"], "Unit inventory changed")
     for cid, rec in state["cases"].items():
         planned = expected_plan["cases"][cid]
-        if legacy:
-            rec.update(unit=planned["unit"], dimensions=planned["dimensions"])
-        check(all(rec.get(k) == planned[k] for k in ("module", "unit", "level", "dimensions", "definition")),
+        check(all(rec.get(k) == v for k, v in planned.items() if k not in ("status", "events")),
               "Case definition changed")
+        check(rec["status"] in {"PASS", "FAIL", "BLOCKED", "NOT_TESTED", "RUNNING", "REVIEW"},
+              "Unknown checkpoint status")
+        check(rec["status"] != "NOT_TESTED" or not rec["events"],
+              "Conflicting execution history. Do not replay this run")
         if rec["status"] == "RUNNING":
             rec.update(status="REVIEW", note="中断，先核对原单。未自动重放")
         if rec["status"] == "PASS":
             events = rec["events"]
-            check(events and events[-1].get("assertion") and
-                  all(e["result"] == "OK" for e in events), "Incomplete evidence")
+            check(not problems(rec), "Incomplete evidence")
             steps = definitions[cid]["steps"]
             check(len(events) == len(steps), "Missing steps")
             for e, raw in zip(events, steps):
+                if raw["op"] == "capture":
+                    check(e.get("reference") and state["refs"].get(raw["key"]) == e["reference"],
+                          "Missing or inconsistent captured reference")
                 check(e["actor"] == raw["actor"] and e["action"].split(" / ")[0] == raw["op"],
                       "Invalid event sequence")
                 if raw["op"] == "expect":
@@ -263,6 +282,47 @@ def restore(folder, fingerprint, config):
                           "Evidence missing")
                     check(check_photo(shot, item), "Evidence changed")
     return state
+
+
+def probe_failed(browser, config, case, state, folder):
+    """Only run configured observation checks, never replay the failed flow."""
+    checks = case.get("probes", [])
+    parent = state["cases"][case["id"]]
+    if not checks or parent["status"] != "FAIL":
+        return
+    cases = []
+    for i, spec in enumerate(checks, 1):
+        actor = spec["actor"]
+        try:
+            value = substitute(spec["value"], state)
+        except KeyError:
+            parent["note"] += f"。补查 {i} 缺少原单引用，未执行"
+            continue
+        steps = [dict(actor=actor, op="open", path=spec["path"], label="重新登录后定位原业务页面"),
+                 dict(actor=actor, op="expect", target=spec["target"], value=value,
+                      label=spec["label"], photo=True)]
+        cases.append(dict(id=f"OBS-{i}", title=spec["label"], level="smoke", steps=steps))
+    if not cases:
+        return
+    module = dict(name="原单补查 · " + case["id"], cases=cases)
+    scoped = dict(config, modules=[module])
+    validate(scoped)
+    child = plan(scoped, state["config"])
+    child["source_run"] = state["run"]
+    out = folder / ("probe-" + case["id"])
+    out.mkdir(exist_ok=False)
+    initial = list(browser.contexts)
+    try:
+        # Retain all global and step masks from the original configuration.
+        sessions = Sessions(browser, config)
+        for check_case in cases:
+            run_case(sessions, check_case, child, out)
+    finally:
+        for context in list(browser.contexts):
+            if context not in initial:
+                context.close()
+    parent["probe"] = {cid: r["status"] for cid, r in child["cases"].items()}
+    checkpoint(folder, state)
 
 
 def execute(config, folder, chosen=None, resume=False, headed=False, unit=None, plan_only=False):
@@ -282,19 +342,25 @@ def execute(config, folder, chosen=None, resume=False, headed=False, unit=None, 
     definitions = {c["id"]: c for m in config["modules"] for c in m["cases"]}
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=not headed)
-        sessions = Sessions(browser, config)
         try:
             for uid, spec in queue.items():
                 print("UNIT", uid, flush=True)
-                for cid in spec["cases"]:
-                    case = definitions[cid]
-                    rec = records[cid]
-                    if rec["status"] != "NOT_TESTED":
-                        continue
-                    if any(records[k]["status"] != "PASS" for k in case.get("requires", [])):
-                        rec["note"] = "前置用例尚未通过"
-                        continue
-                    run_case(sessions, case, state, folder)
+                # Only durable references and checkpoints cross unit boundaries.
+                sessions = Sessions(browser, config)
+                try:
+                    for cid in spec["cases"]:
+                        case = definitions[cid]
+                        rec = records[cid]
+                        if rec["status"] != "NOT_TESTED":
+                            continue
+                        if any(records[k]["status"] != "PASS" for k in case.get("requires", [])):
+                            rec["note"] = "前置用例尚未通过"
+                            continue
+                        run_case(sessions, case, state, folder)
+                        probe_failed(browser, config, case, state, folder)
+                finally:
+                    for context in list(browser.contexts):
+                        context.close()
                 checkpoint(folder, state)
                 report(folder, state)
         finally:

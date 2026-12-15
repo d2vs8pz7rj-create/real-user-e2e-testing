@@ -1,4 +1,4 @@
 interface:
   display_name: "真实用户多角色端到端测试"
-  short_description: "按业务单元实测，检查十二个维度，跨账号留证并对照历史结果"
-  default_prompt: "使用 $real-user-e2e-testing 先盘点授权测试环境的菜单，按业务单元切换角色实测，核对十二个维度并报告未覆盖分支。"
+  short_description: "按业务单元实测，按页面类型规划和独立复核，跨账号留证并对照历史结果"
+  default_prompt: "使用 $real-user-e2e-testing 先盘点授权测试环境的菜单，按业务单元切换角色实测，按页面类型设计场景，独立查漏并补测。"

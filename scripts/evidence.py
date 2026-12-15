@@ -46,6 +46,38 @@ def missing(rec, invalid=()):
     return gaps
 
 
+
+def problems(rec, invalid=()):
+    """Single integrity verdict shared by reports, coverage, resume and comparison."""
+    gaps = missing(rec, invalid)
+    status = rec["status"]
+    events = rec["events"]
+    if status == "NOT_TESTED" and events:
+        gaps.append("未执行状态已有操作记录，禁止重放")
+    if status not in ("PASS", "FAIL"):
+        return gaps
+    if not events:
+        return gaps + ["无操作记录"]
+    if status == "PASS" and (events[-1]["action"] != "expect" or
+                             any(e["result"] != "OK" or e.get("mismatch") for e in events)):
+        gaps.append("末步不是有效断言或存在未成功步骤")
+    if status == "FAIL" and events[-1]["result"] != "FAIL":
+        gaps.append("缺少失败步骤")
+    expected = rec.get("sequence")
+    if expected is not None and (len(events) > len(expected) or
+                                 status == "PASS" and len(events) != len(expected)):
+        gaps.append("步骤数量与计划不符")
+    for i, event in enumerate(events):
+        op = event["action"].split(" / ")[0]
+        if op == "expect" and event["result"] == "OK" and not event.get("assertion"):
+            gaps.append(f"第 {i+1} 步缺少断言摘要")
+        if expected is not None and i < len(expected):
+            pair = [event["actor"], op, event.get("check"), event.get("scenario")]
+            if pair != expected[i]:
+                gaps.append(f"第 {i+1} 步与计划不符")
+    return gaps
+
+
 def capture(sessions, page, step, event, folder, prefix, kind):
     """Persist an actual browser image with the same masking rules at all scales."""
     from browser import Blocked, target

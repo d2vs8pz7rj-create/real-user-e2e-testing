@@ -30,25 +30,34 @@ class DepthTests(unittest.TestCase):
         units, cases = state["units"], state["cases"]
         for rec in cases.values():
             rec.update(status="PASS", events=[result()])
-        self.assertEqual(exit_code(state), 2)
+        self.assertEqual(exit_code(state), 1)
         self.assertEqual(assess(units["HOME"], cases)["verified"], 0)
         unit = units["APPROVE"]
         stats = assess(unit, cases)
         self.assertEqual(stats["applicable"], 8)
         self.assertEqual(stats["rows"]["04"][0], "待复核")
-        self.assertEqual(stats["rows"]["09"][0], "待复核")
+        self.assertEqual(stats["rows"]["09"][0], "未设计")
         self.assertEqual(stats["rows"]["08"][0], "有缺口")
-        cases["REQ-02"]["events"].insert(0, result("second"))
+        rec = cases["REQ-02"]
+        rec["events"].insert(0, result("second"))
+        self.assertEqual(assess(unit, cases)["rows"]["04"][0], "待复核")
+        rec["events"][1]["check"] = "04"
+        rec["sequence"] = [[ev["actor"], "expect", ev.get("check"), None] for ev in rec["events"]]
+        for ev in rec["events"]:
+            ev["objects"] = ["ticket"]
         self.assertEqual(assess(unit, cases)["rows"]["04"][0], "已验证")
         self.assertEqual(assess(unit, cases, {"second-page.png"})["rows"]["04"][0], "待复核")
-        self.assertIn("继续测试", render(state, lambda *_: True))
+        self.assertIn("待复核", render(state, lambda *_: True))
 
     def test_all_declared_branches_must_pass(self):
         state = plan(config(), "cfg")
         unit = state["units"]["SUBMIT"]
         unit.update(na={d: "无此业务" for d in DIMENSIONS if d != "01"}, gaps={})
         cases = state["cases"]
-        cases["REQ-01"].update(status="PASS", dimensions=["01"], events=[result()])
+        click = dict(actor="sample", action="click", result="OK", time="now",
+                     photos=[dict(kind=k, photo=k+".png") for k in ("before","after")])
+        cases["REQ-01"].update(status="PASS", dimensions=["01"], events=[click, dict(result(),check="01")],
+                               sequence=[["sample","click",None,None], ["sample","expect","01",None]])
         self.assertEqual(exit_code(state, unit="SUBMIT"), 0)
         unit["cases"].append("ALT")
         cases["ALT"] = dict(cases["REQ-01"], status="NOT_TESTED", events=[])
