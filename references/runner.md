@@ -55,7 +55,7 @@ python scripts/run.py ../qa-local/suite.json --origin https://qa.example.invalid
 | select | target 和 value。对原生下拉框按选项显示文字选择 |
 | reload | 在相同身份下刷新，验证状态是否保留 |
 | capture | 提取可见单号文本到 key，保存在本轮 refs |
-| expect | 目标必须可见且完整文字匹配 value。photo 为 true 时截取该组件，mask 为需要遮住的定位器数组 |
+| expect | 目标必须可见且完整文字匹配 value。自动截整页与业务区域，photo 为 true 时另附目标特写 |
 
 每个用例末步必须为 expect。flow 和 cleanup 要有真实点击。脚本只能强制最小证据结构，预期是否真正验证业务由用例设计决定。写操作推荐同时核对业务编号、状态、相关金额和下游待办。结果文字按 Playwright 的文本空白规则匹配。
 
@@ -78,4 +78,44 @@ python scripts/run.py ../qa-local/suite.json --origin https://qa.example.invalid
 
 在 state.json 里记录角色别名、UTC 时间、动作、结果、断言摘要和必要单号。配置指纹、截图哈希用于发现意外变更，不能提供防伪签名。入口检查单列为 smoke。证据文件缺失时，先恢复原始证据或重新实测。运行中生成的 HTML 在用例结束时更新。交付时可按 [报告说明](reports.md) 单独生成模块和复测报告。
 
-只对已核实不含秘密的目标开启 photo，优先截取最小结果区。避免给密码框、身份资料、整张工资表截图。实际单号、报告、截图和配置都应放在授权的本地目录中。不要在命令行参数中传密码。
+## 截图与遮挡
+
+启用整页取证前检查页面范围和敏感字段。在配置根节点增加以下结构。旧配置缺少 evidence 时执行器会在登录前停止，防止把原先只允许截图的单个字段直接扩大到整页。更新配置后使用新目录。
+
+```json
+{
+  "evidence": {
+    "region": "main",
+    "mask": [".private-name", "[data-private]", "input[name=phone]"],
+    "required_mask": ["header .user-name"]
+  }
+}
+```
+
+- `region` 选唯一的业务容器，保留标题、筛选、表头及数据。弹窗等情况可在 expect 步骤单独指定 region。滚动容器需分段核对，高度截断时不能声称全部覆盖。
+- `mask` 必填。把可能出现的敏感字段都列在这里。仅在确认整页无需额外遮挡时填空数组。执行器还会合并所有步骤的 mask；定位器建议使用稳定的 CSS。可选遮挡规则没有匹配元素时不会报错。
+- `required_mask` 可省略。适合每张图都存在且必须定位的元素，如右上角真实姓名。缺失时阻止截图。身份不符、离开目标站点、出现可见密码框时也不截图。不要依赖自动规则识别全部隐私数据，报告和图片仅在本地授权范围使用。
+- 每次 open、reload、capture 记录操作后的整页。click、fill、select 先保存整页再执行，结束后再截整页。弹窗确认和异步操作后用 expect 确认最终结果。每次 expect 都保存整页和业务区域；`photo: true` 增加目标细节图。错误时在可安全取证的前提下保留异常页面，不能重放动作补图。
+- 一张图无法覆盖虚拟表格、分页或可滚动的弹窗时，增加切页或滚动后的独立核对步骤。确认每张图保留所属页面和筛选上下文。输出文件包括实际业务画面和标识，不要上传到技能仓库。
+
+### 站点适配脚本
+
+使用已有的 Sessions 会话、通过身份检查的页面和本轮独立目录。将脚本中的页面操作与事件逐一对应，调用同一套截图函数。下例仅展示取证顺序，实际执行需像 run.py 一样在动作前保存 PENDING 事件、处理异常并持久化检查点。每一步使用独立的 prefix，例如 CASE01-003。
+
+```python
+from evidence import capture, missing
+
+# step 与 event 记录同一角色和动作。page 来自 sessions.page(step["actor"])。
+capture(sessions, page, step, event, folder, prefix, "before")
+button.click()
+capture(sessions, page, step, event, folder, prefix, "after")
+
+# 对下一步 expect 完成可见结果断言后，使用新的事件和编号。
+capture(sessions, page, check_step, check_event, folder, check_prefix, "page")
+capture(sessions, page, check_step, check_event, folder, check_prefix, "region")
+if check_step.get("photo"):
+    check_event["detail"] = True
+    capture(sessions, page, check_step, check_event, folder, check_prefix, "detail")
+```
+
+异常时可用 `failure` 保存现场。用例通过前检查 `missing(record)`，有缺口则复核。截图函数写入 event.photos 和图片摘要，报告按事件顺序展示。保留已发生的失败，即使取证也失败。不得因补证重放操作。

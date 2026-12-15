@@ -51,7 +51,18 @@ class Reports(unittest.TestCase):
         self.assertIn("证据需复核", page)
         self.assertNotIn("本轮未复现", page)
         state["cases"]["R1"]["events"][-1]["photo"] = "R1-001.png"
+        legacy = render(state, lambda *_: True, mode="retest", previous=old)
+        self.assertNotIn("本轮未复现", legacy)
+        self.assertIn("截图覆盖不足", legacy)
+        self.assertEqual(state["cases"]["R1"]["status"], "PASS")
+        for i, event in enumerate(state["cases"]["R1"]["events"]):
+            event.pop("photo")
+            kinds = ["page", "region"] if i else ["page"]
+            event["photos"] = [dict(kind=kind, photo=f"{i}-{kind}.png") for kind in kinds]
         self.assertIn("本轮未复现", render(state, lambda *_: True, mode="retest", previous=old))
+        damaged = render(state, lambda name, _: name != "1-page.png", mode="retest", previous=old)
+        self.assertNotIn("本轮未复现", damaged)
+        self.assertNotIn('src="1-page.png"', damaged)
         old["cases"]["R1"]["definition"] = "changed"
         self.assertNotIn("本轮未复现", render(state, lambda *_: True, mode="retest", previous=old))
 

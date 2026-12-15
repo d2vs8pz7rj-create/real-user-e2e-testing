@@ -23,9 +23,20 @@ class Demo(BaseHTTPRequestHandler):
         pass
 
     def show(self, text):
-        data = ('<!doctype html><meta charset="utf-8"><title>本地审批示例</title>'
-                '<style>body{font:18px/2 system-ui;margin:5%}#record{padding:20px;'
-                'color:#164a4d;background:#e3f6f2;width:fit-content}</style>' + text).encode()
+        data = ("""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<title>本地审批示例</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f0f5f7;color:#153b4b;
+font:17px/1.65 "Microsoft YaHei",system-ui,sans-serif}
+header{display:flex;align-items:center;justify-content:space-between;background:#103349;
+color:white;padding:17px 6%}header b{letter-spacing:1px}nav,main{width:86%;max-width:960px;
+margin:32px auto}nav{color:#486476;font-size:15px}main{background:#fff;border:1px solid #d7e5ea;
+border-radius:12px;padding:34px 42px;min-height:300px}h1{font-size:27px;margin:0 0 25px;
+padding-bottom:18px;border-bottom:1px solid #dae7e9}#record,#empty{padding:20px;
+color:#145550;background:#e4f6f1;border-radius:7px;width:fit-content}button,a{border:0;
+background:#006b61;color:white;border-radius:6px;padding:9px 20px;text-decoration:none;
+font:inherit;cursor:pointer}input{font:inherit;padding:8px 14px;border:1px solid #abc2cf;
+border-radius:6px;margin-right:10px}form{margin:22px 0}small{color:#466375}</style>"""
+                + text + "</html>").encode()
         self.send_response(200)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -51,10 +62,11 @@ class Demo(BaseHTTPRequestHandler):
                              'name="password"></label><button>登录</button></form>')
         staff = user == "member"
         badge = "测试申请人" if staff else "测试审批人"
-        header = f'<div id="badge">{badge}</div>'
+        header = (f'<header><b>流程中心 · 本地演示</b><div id="badge">{badge}</div></header>'
+                  '<nav>工作台　 /　 申请审批</nav><main>')
         if self.path == "/":
             label = "我的申请" if staff else "我的待办"
-            return self.show(header + f'<h1>首页</h1><a href="/requests">{label}</a>')
+            return self.show(header + f'<h1>首页</h1><a href="/requests">{label}</a></main>')
         if self.path != "/requests":
             return self.send_error(404)
         body = header + ("<h1>我的申请</h1>" if staff else "<h1>我的待办</h1>")
@@ -62,7 +74,7 @@ class Demo(BaseHTTPRequestHandler):
         if not ticket:
             body += '<p id="empty">暂无申请</p>'
             if staff:
-                body += ('<form method="post" action="/submit"><input id="subject" '
+                body += ('<form method="post" action="/submit"><label for="subject">申请标记　</label>\n<input id="subject" '
                          'name="subject"><button id="submit">提交</button></form>')
         else:
             name = html.escape(ticket["title"])
@@ -76,7 +88,7 @@ class Demo(BaseHTTPRequestHandler):
                          f'name="ref" value="{ref}"><button id="{action}">{label}</button></form>')
         if staff and getattr(self.server, "stale_employee_view", False):
             body = body.replace("已通过", "待审批")
-        self.show(body)
+        self.show(body + "</main>")
 
     def do_POST(self):
         form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())

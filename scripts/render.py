@@ -3,6 +3,8 @@ from collections import Counter
 from html import escape
 import re
 
+from evidence import TITLES as SHOTS, missing, pictures
+
 
 TITLES = {"system": "全系统分模块测试报告", "module": "单模块深度测试报告",
           "retest": "专项问题复测报告"}
@@ -34,7 +36,11 @@ border-radius:5px;background:#eff3f6;color:#445e72;font-size:14px;margin-right:6
 .case{padding:15px 0;border-top:1px solid #dfe7eb;scroll-margin-top:74px}
 .case:last-child{padding-bottom:0}.grid{display:grid;gap:12px;
 grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr))}
-figure{margin:12px 0 0}img{display:block;max-width:100%;border:1px solid #deeaee}
+.wide{grid-column:1/-1}
+figure{margin:12px 0 0;min-width:0;background:#f4f8fa;padding:10px;border-radius:7px}
+figure a{text-decoration:none}figure img{margin:auto}.wide img{width:100%}
+figcaption b{display:inline-block;margin-right:8px;color:#133f53}
+img{display:block;max-width:100%;border:1px solid #deeaee}
 figcaption{font-size:13px;margin-top:6px}.scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%;margin:10px 0}
 td,th{padding:9px 12px;border-bottom:1px solid #dfe7eb;text-align:left;vertical-align:top}
@@ -95,7 +101,7 @@ def comparison(current, previous, invalid):
         old = baseline.get(cid)
         if not old:
             assessment = "缺少同编号基线"
-        elif any(ev.get("photo") in invalid for ev in rec["events"]):
+        elif missing(rec, invalid):
             assessment = "本轮截图异常，需复核"
         elif not rec.get("definition") or rec["definition"] != old.get("definition"):
             assessment = "定义有变化或未记录，需核对"
@@ -109,12 +115,12 @@ def comparison(current, previous, invalid):
             assessment = "对照两轮结果"
         rows.append([result_link(cid, rec), tag(old["status"]) if old else "—",
                      tag(rec["status"]), assessment])
-    missing = [escape(cid) for cid, r in baseline.items()
+    omitted = [escape(cid) for cid, r in baseline.items()
                if r["status"] == "FAIL" and cid not in current]
     return (f'<p>上轮 {escape(previous["run"])}　·　按用例编号对照，'
             '上轮仅引用执行状态，未复查上轮截图。请核对两轮环境、账号和业务数据。</p>'
             + table(["用例", "上轮", "本轮", "判断"], rows)
-            + ("<p>本页未包含的上轮失败用例　" + "、".join(missing) + "</p>" if missing else ""))
+            + ("<p>本页未包含的上轮失败用例　" + "、".join(omitted) + "</p>" if omitted else ""))
 
 
 def detail(cid, rec, notes, invalid, expanded):
@@ -138,15 +144,22 @@ def detail(cid, rec, notes, invalid, expanded):
             if ev.get(key):
                 line += " · " + ev[key]
         overview.append("<li>" + escape(line) + "</li>")
-        path = ev.get("photo")
-        if path:
+        for pic in pictures(ev):
+            path = pic["photo"]
+            kind = pic.get("kind", "legacy")
             label = escape(f'第 {i} 步　{caption}')
+            title = SHOTS.get(kind, "未分类截图")
+            layout = "wide" if kind in ("page", "failure", "region") else "pair"
             if path in invalid:
-                photos.append(f'<p class="alert">{label}　截图缺失或校验异常</p>')
+                photos.append(f'<p class="alert">{label}　{title}缺失或校验异常</p>')
             else:
-                photos.append(f'<figure><a href="{path}" target="_blank" rel="noopener">'
-                              f'<img loading="lazy" src="{path}" alt="{label}">'
-                              f'<figcaption>{label} ↗</figcaption></a></figure>')
+                photos.append(f'<figure class="{layout}"><a href="{path}" target="_blank" rel="noopener">'
+                              f'<figcaption><b>{title}</b>{label} ↗</figcaption>'
+                              f'<img loading="lazy" src="{path}" alt="{title} · {label}"></a></figure>')
+    gaps = missing(rec, invalid)
+    if gaps:
+        start += f'<details class="alert"><summary>截图覆盖需复核（{len(gaps)} 步）</summary>'
+        start += "<ul>" + "".join(f"<li>{escape(gap)}</li>" for gap in gaps) + "</ul></details>"
     if overview:
         start += (f'<details{" open" if expanded else ""}><summary>查看 {len(overview)} 步操作记录'
                   '</summary><ol>' + "".join(overview) + "</ol></details>")
@@ -192,9 +205,17 @@ def render(state, valid_photo, *, mode="auto", module=None, previous=None, notes
 
     events = [ev for rec in cases.values() for ev in rec["events"]]
     actors = {ev["actor"] for ev in events if ev["result"] == "OK"}
-    photos = {ev["photo"]: ev for ev in events if ev.get("photo")}
+    photos = {pic["photo"]: pic for ev in events for pic in pictures(ev)}
     invalid = {path for path, ev in photos.items()
                if not re.fullmatch(r"[A-Za-z0-9_-]+\.png", path) or not valid_photo(path, ev)}
+    # Preserve raw outcomes in state.json. A detail alone cannot establish acceptance.
+    cases = {cid: (dict(rec, status="REVIEW", note="原执行通过，截图覆盖不足。"
+                        + rec.get("note", ""))
+                   if rec["status"] == "PASS" and missing(rec, invalid) else rec)
+             for cid, rec in cases.items()}
+    for group in groups.values():
+        for cid in group:
+            group[cid] = cases[cid]
     counts = Counter(r["status"] for r in cases.values())
     passed = Counter(r["level"] for r in cases.values() if r["status"] == "PASS")
     totals = Counter(r["level"] for r in cases.values())
@@ -231,7 +252,9 @@ def render(state, valid_photo, *, mode="auto", module=None, previous=None, notes
         cases[cid]["status"])))
     summary = []
     if invalid:
-        summary.append('<p class="alert">存在缺失或异常截图。下列状态沿用执行记录，证据需复核。</p>')
+        summary.append('<p class="alert">存在缺失或异常截图，证据需复核。原执行记录已保留。</p>')
+    if any("photo" in ev for ev in events):
+        summary.append('<p class="alert">含旧版截图，无法确认完整页面与操作前后覆盖。原执行结果保留在记录中。</p>')
     for cid in findings:
         rec = cases[cid]
         reason = annotations.get(cid, {}).get("actual") or rec.get("note", "")

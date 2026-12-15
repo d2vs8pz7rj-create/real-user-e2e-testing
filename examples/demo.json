@@ -1,4 +1,10 @@
 {
+  "evidence": {
+    "region": "main",
+    "mask": [
+      "[data-private]"
+    ]
+  },
   "environment": "demo",
   "origin": "http://127.0.0.1:8765",
   "timeout_ms": 3000,

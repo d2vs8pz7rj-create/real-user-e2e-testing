@@ -8,7 +8,8 @@ import sys
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright, TimeoutError as BrowserTimeout
-from artifacts import checkpoint, report, digest, save, git_id, check_photo
+from artifacts import checkpoint, report, digest, check_photo
+from evidence import ACTIONS, capture, pictures, required, missing
 from browser import Sessions, Blocked, base, target
 
 
@@ -24,6 +25,10 @@ def check(ok, reason):
 def validate(config):
     check(config.get("environment") in ("test", "staging", "demo"), "Test environment required")
     base(config["origin"])
+    policy = config.get("evidence", {})
+    check(policy.get("region") and isinstance(policy.get("mask"), list),
+          "Review full-page privacy first. Configure evidence.region and evidence.mask")
+    check(isinstance(policy.get("required_mask", []), list), "Invalid required masks")
     for actor, spec in config["actors"].items():
         check(actor and spec.get("identity") and spec["badge"].strip(), "Missing identity check")
     seen = set()
@@ -47,6 +52,7 @@ def validate(config):
                 check(any(s["op"] == "click" for s in steps), "Flow requires interaction")
             for step in steps:
                 op = step["op"]
+                check(isinstance(step.get("mask", []), list), "Invalid step mask")
                 check(step["actor"] in config["actors"] and op in ops, "Unknown role or action")
                 if op not in ("open", "reload"):
                     check(step.get("target"), "Missing target")
@@ -89,8 +95,7 @@ def substitute(value, state):
     return value
 
 
-def perform(sessions, step, state, event):
-    page = sessions.page(step["actor"])
+def perform(sessions, page, step, state, event):
     op = step["op"]
     value = step.get("value")
     if op == "open":
@@ -140,11 +145,7 @@ def perform(sessions, step, state, event):
                 expect(loc).to_have_text(value, timeout=sessions.timeout)
             except AssertionError:
                 event["mismatch"] = True
-            sessions.require_origin(page)
-            if step.get("photo"):
-                return loc.screenshot(mask=[target(page, x) for x in step.get("mask", [])])
     sessions.require_origin(page)
-    return None
 
 
 def run_case(sessions, case, state, folder):
@@ -157,34 +158,60 @@ def run_case(sessions, case, state, folder):
             event["label"] = raw["label"]
         rec["events"].append(event)
         checkpoint(folder, state)
+        page = None
+        prefix = f'{case["id"]}-{index:03d}'
+
+        def shot(kind):
+            capture(sessions, page, step, event, folder, prefix, kind)
+
         try:
-            image = perform(sessions, substitute(raw, state), state, event)
-        except AssertionError:
-            event["result"] = rec["status"] = "FAIL"
-            rec["note"] = f"第 {index} 步可见结果未满足断言"
-            break
-        except BrowserTimeout:
-            event["result"] = rec["status"] = "BLOCKED"
-            rec["note"] = f"第 {index} 步超时，请核对页面是否完成操作"
-            break
+            step = substitute(raw, state)
+            page = sessions.page(step["actor"])
+            op = step["op"]
+            if op in ACTIONS:
+                shot("before")
+                checkpoint(folder, state)
+            perform(sessions, page, step, state, event)
+            if event.get("mismatch"):
+                raise AssertionError
+            shot("after" if op in ACTIONS else "page")
+            if op == "expect":
+                shot("region")
+                if step.get("photo"):
+                    event["detail"] = True
+                    shot("detail")
         except Exception as error:
-            # No DOM dumps, exception text, form values or login names in logs.
-            event["result"] = rec["status"] = "BLOCKED"
-            reason = str(error) if isinstance(error, Blocked) else type(error).__name__
-            rec["note"] = f"第 {index} 步受阻 · {reason}"
-            break
-        if image:
-            filename = f'{case["id"]}-{index:03d}.png'
-            save(folder / filename, image)
-            event.update(photo=filename, sha256=digest(image), git_blob=git_id(image))
-        if event.get("mismatch"):
-            event["result"] = rec["status"] = "FAIL"
-            rec["note"] = f"第 {index} 步页面文字与预期不符"
+            # Do not retry any action. Preserve partial pictures even if a target vanished.
+            if isinstance(error, AssertionError):
+                status = "FAIL"
+                reason = "页面文字与预期不符" if event.get("mismatch") else "可见结果未满足断言"
+            elif isinstance(error, BrowserTimeout):
+                status, reason = "BLOCKED", "超时，请核对页面和截图是否完整"
+            elif isinstance(error, RuntimeError) and str(error).startswith("STOP:"):
+                raise
+            else:
+                status = "BLOCKED"
+                reason = str(error) if isinstance(error, Blocked) else type(error).__name__
+            event["result"] = rec["status"] = status
+            rec["note"] = f"第 {index} 步 · {reason}"
+            if page is not None and not isinstance(error, Blocked):
+                try:
+                    shot("failure")
+                    if op == "expect" and not any(p["kind"] == "region" for p in pictures(event)):
+                        shot("region")
+                    if event.get("mismatch") and step.get("photo"):
+                        shot("detail")
+                except Exception as photo_error:
+                    if str(photo_error).startswith("STOP:"):
+                        raise
+                    rec["note"] += "，异常现场截图不完整"
             break
         event["result"] = "OK"
         checkpoint(folder, state)
     else:
         rec["status"] = "PASS"
+        if missing(rec):
+            rec.update(status="REVIEW", note="截图不完整，需复核")
     checkpoint(folder, state)
     report(folder, state)
     print(case["id"], rec["status"], rec.get("note", ""), flush=True)
@@ -210,13 +237,14 @@ def restore(folder, fingerprint, config):
                 if raw["op"] == "expect":
                     expected = substitute(raw["value"], state)
                     check(e.get("assertion") == digest(expected.encode()), "Changed assertion")
-                    if raw.get("photo"):
-                        check(e.get("photo"), "Missing screenshot")
-                if "photo" in e:
-                    shot = folder / e["photo"]
+                shots = list(pictures(e))
+                kinds = {item.get("kind") for item in shots}
+                check(required(raw["op"], raw.get("photo")) <= kinds, "Missing screenshot")
+                for item in shots:
+                    shot = folder / item["photo"]
                     check(shot.resolve().parent == folder.resolve() and shot.is_file(),
                           "Evidence missing")
-                    check(check_photo(shot, e), "Evidence changed")
+                    check(check_photo(shot, item), "Evidence changed")
     return state
 
 

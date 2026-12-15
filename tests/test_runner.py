@@ -36,6 +36,12 @@ class RunnerTests(unittest.TestCase):
                     case["steps"][0]["path"] = "//example.invalid"
                 validate(cfg)
 
+    def test_legacy_configuration_needs_mask_review(self):
+        cfg = config()
+        del cfg["evidence"]
+        with self.assertRaisesRegex(ValueError, "privacy"):
+            validate(cfg)
+
     def test_bad_origin(self):
         for site in ("file:///tmp", "https://example.invalid/path", "https://user@example.invalid"):
             with self.assertRaises(ValueError):
@@ -65,10 +71,27 @@ class RunnerTests(unittest.TestCase):
             self.assertIsNone(app.ticket)
             self.assertEqual(app.actions, [("member", "/submit"), ("reviewer", "/approve"),
                                            ("member", "/clear")])
-            self.assertEqual(len(list(folder.glob("*.png"))), 5)
+            for rec in final["cases"].values():
+                for ev in rec["events"]:
+                    kinds = [im["kind"] for im in ev["photos"]]
+                    if ev["action"] in ("click", "select", "fill"):
+                        self.assertEqual(kinds, ["before", "after"])
+                    elif ev["action"] == "expect":
+                        self.assertEqual(kinds[:2], ["page", "region"])
+                    else:
+                        self.assertEqual(kinds, ["page"])
+            self.assertEqual(len(list(folder.glob("*-detail.png"))), 5)
+            self.assertEqual(len(list(folder.glob("*-before.png"))), 6)
+            self.assertEqual(len(list(folder.glob("*-after.png"))), 6)
             execute(cfg, folder, resume=True)
             self.assertEqual(len(app.actions), 3)
-            next(folder.glob("*.png")).unlink()
+            damaged = copy.deepcopy(final)
+            damaged["cases"]["REQ-01"]["events"][2]["photos"].pop()
+            checkpoint(folder, damaged)
+            with self.assertRaises(ValueError):
+                restore(folder, final["config"], cfg)
+            checkpoint(folder, final)
+            next(folder.glob("*-before.png")).unlink()
             with self.assertRaises(ValueError):
                 restore(folder, final["config"], cfg)
 
@@ -86,7 +109,10 @@ class RunnerTests(unittest.TestCase):
             cfg["modules"][1]["cases"][0]["requires"] = ["ROLE"]
             result = execute(cfg, Path(tmp) / "run")["cases"]
             self.assertEqual(result["HOME-01"]["status"], "FAIL")
+            self.assertEqual([pic["kind"] for pic in result["HOME-01"]["events"][-1]["photos"]],
+                             ["failure", "region", "detail"])
             self.assertEqual(result["ROLE"]["status"], "BLOCKED")
+            self.assertNotIn("photos", result["ROLE"]["events"][0])
             self.assertEqual(result["REQ-01"]["status"], "NOT_TESTED")
             self.assertFalse(app.actions)
 
