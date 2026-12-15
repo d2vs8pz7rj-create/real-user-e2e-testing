@@ -20,3 +20,8 @@
 !/tests/test_*.py
 **/*.local.py
 **/local_*.py
+# Public previews from the local synthetic demo only.
+!/docs/
+!/docs/module.png
+!/docs/evidence.png
+!/docs/retest.png
